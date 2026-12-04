@@ -46,7 +46,9 @@ data = load_weather()
 cities = sorted(data["city"].unique())
 selected_cities = st.sidebar.multiselect("Cities", cities, default=cities)
 first_day, last_day = data["date"].min().date(), data["date"].max().date()
-date_range = st.sidebar.date_input("Date range", (first_day, last_day), min_value=first_day, max_value=last_day)
+# Default to the range every city has data for, so city totals are comparable
+common_start = data.groupby("city")["date"].min().max().date()
+date_range = st.sidebar.date_input("Date range", (common_start, last_day), min_value=first_day, max_value=last_day)
 
 if len(date_range) != 2 or not selected_cities:
     st.info("Select at least one city and a start and end date.")
@@ -58,7 +60,7 @@ st.caption(f"Showing {len(filtered)} daily records from {date_range[0]} to {date
 
 st.subheader("Summary by city")
 st.caption(f"Rainy days count days with at least {analysis.RAINY_DAY_THRESHOLD_MM} mm of precipitation.")
-st.dataframe(analysis.summarize_by_city(filtered), use_container_width=True)
+st.dataframe(analysis.summarize_by_city(filtered), width="stretch")
 
 left, right = st.columns(2)
 with left:
@@ -68,13 +70,26 @@ with right:
     st.subheader("Weekly precipitation (mm)")
     st.bar_chart(analysis.weekly_precipitation(filtered))
 
+st.subheader("Temperature anomalies")
+st.caption(
+    "Days whose high temperature is at least 2 standard deviations from the city's average "
+    "over the previous 14 days."
+)
+# Detect on the full history so the baseline is available at the start of the selected range
+anomalies = analysis.detect_temperature_anomalies(data)
+anomalies = anomalies[anomalies["city"].isin(selected_cities) & anomalies["date"].between(start, end)]
+if anomalies.empty:
+    st.write("No anomalies in the selected range.")
+else:
+    st.dataframe(anomalies.assign(date=anomalies["date"].dt.date), width="stretch")
+
 st.subheader("Data quality")
 issues = load_quality_issues()
 if issues:
     st.error(f"{len(issues)} data quality issue(s) found")
-    st.dataframe(pd.DataFrame(issues), use_container_width=True)
+    st.dataframe(pd.DataFrame(issues), width="stretch")
 else:
     st.success("All data quality checks passed.")
 
 st.subheader("Recent pipeline runs")
-st.dataframe(load_runs(), use_container_width=True)
+st.dataframe(load_runs(), width="stretch")

@@ -42,3 +42,37 @@ def test_weekly_precipitation_totals():
     week = pd.Timestamp("2026-11-08")
     assert weekly.loc[week, "A"] == 1.5
     assert weekly.loc[week, "B"] == 5.0
+
+def daily_series(highs, city="A", start="2026-10-01"):
+    return pd.DataFrame({
+        "city": city,
+        "date": pd.date_range(start, periods=len(highs)),
+        "temp_max_c": highs,
+        "temp_min_c": [h - 10 for h in highs],
+        "precipitation_mm": 0.0,
+    })
+
+
+def test_flags_a_sudden_warm_day():
+    # Two weeks alternating between 19 and 21 degrees, then a 30-degree day
+    highs = [19.0, 21.0] * 7 + [30.0]
+    anomalies = analysis.detect_temperature_anomalies(daily_series(highs))
+    assert len(anomalies) == 1
+    assert anomalies.loc[0, "temp_max_c"] == 30.0
+    assert anomalies.loc[0, "direction"] == "warm"
+
+
+def test_normal_variation_is_not_flagged():
+    highs = [19.0, 21.0] * 7 + [21.0]
+    assert analysis.detect_temperature_anomalies(daily_series(highs)).empty
+
+
+def test_days_without_enough_history_are_not_flagged():
+    # Only three earlier days, fewer than the seven required for a baseline
+    highs = [19.0, 21.0, 19.0, 35.0]
+    assert analysis.detect_temperature_anomalies(daily_series(highs)).empty
+
+
+def test_flat_baseline_does_not_produce_infinite_scores():
+    highs = [20.0] * 14 + [25.0]
+    assert analysis.detect_temperature_anomalies(daily_series(highs)).empty
