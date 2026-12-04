@@ -1,0 +1,8 @@
+{
+    "Seattle": {"latitude": 47.61, "longitude": -122.33},
+    "New York": {"latitude": 40.71, "longitude": -74.01},
+    "Chicago": {"latitude": 41.88, "longitude": -87.63},
+    "Miami": {"latitude": 25.76, "longitude": -80.19},
+    "Denver": {"latitude": 39.74, "longitude": -104.99},
+    "Phoenix": {"latitude": 33.45, "longitude": -112.07}
+}

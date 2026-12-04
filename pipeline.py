@@ -1,4 +1,6 @@
+import json
 import sqlite3
+import time
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
@@ -7,18 +9,25 @@ import requests
 ARCHIVE_URL = "https://archive-api.open-meteo.com/v1/archive"
 DAILY_FIELDS = ["temperature_2m_max", "temperature_2m_min", "precipitation_sum"]
 
-CITIES = {
-    "Seattle": (47.61, -122.33),
-    "New York": (40.71, -74.01),
-    "Chicago": (41.88, -87.63),
-    "Miami": (25.76, -80.19),
-    "Denver": (39.74, -104.99),
-}
-
+CITIES_PATH = Path(__file__).parent / "cities.json"
 DB_PATH = Path("data/weather.db")
-BACKFILL_DAYS = 90       # How much history to load on the first run
+BACKFILL_DAYS = 90       # How much history to load for a city the first time it is seen
 ARCHIVE_LAG_DAYS = 7     # The archive API publishes data a few days late
 LOOKBACK_DAYS = 3        # Re-fetch recent days in case they were missing or revised
+
+MAX_RETRIES = 3
+BACKOFF_SECONDS = 1.0
+# Server-side or rate-limit errors that may succeed on a later attempt
+RETRYABLE_STATUS_CODES = {429, 500, 502, 503, 504}
+
+
+def load_cities(path=CITIES_PATH):
+    with open(path) as f:
+        config = json.load(f)
+    return {name: (coords["latitude"], coords["longitude"]) for name, coords in config.items()}
+
+
+CITIES = load_cities()
 
 
 def now_iso():
@@ -47,6 +56,23 @@ def init_db(conn):
     """)
 
 
+def get_with_retries(url, params, retries=MAX_RETRIES, backoff=BACKOFF_SECONDS, get=requests.get, sleep=time.sleep):
+    """GET a URL, retrying transient failures with exponential backoff (1s, 2s, 4s, ...)."""
+    for attempt in range(retries + 1):
+        is_last_attempt = attempt == retries
+        try:
+            response = get(url, params=params, timeout=30)
+        except (requests.ConnectionError, requests.Timeout):
+            if is_last_attempt:
+                raise
+        else:
+            if response.status_code not in RETRYABLE_STATUS_CODES or is_last_attempt:
+                # Success, a non-retryable error such as 404, or out of retries
+                response.raise_for_status()
+                return response
+        sleep(backoff * 2 ** attempt)
+
+
 def fetch_daily(latitude, longitude, start, end):
     params = {
         "latitude": latitude,
@@ -56,9 +82,7 @@ def fetch_daily(latitude, longitude, start, end):
         "daily": ",".join(DAILY_FIELDS),
         "timezone": "auto",
     }
-    response = requests.get(ARCHIVE_URL, params=params, timeout=30)
-    response.raise_for_status()
-    return response.json()["daily"]
+    return get_with_retries(ARCHIVE_URL, params).json()["daily"]
 
 
 def to_rows(city, daily, fetched_at):
